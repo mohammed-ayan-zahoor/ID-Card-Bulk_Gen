@@ -4340,6 +4340,8 @@ if (frontDimsLabel) frontDimsLabel.textContent = `${newW} × ${newH}`;
                 reader.onload = async (event) => {
                     try {
                         await ensureVendorScript('xlsx');
+                        toast('Reading spreadsheet...', 'info', 2000);
+                        await new Promise(r => setTimeout(r, 0));
                         let parsedData = [];
                         const arrayBuffer = event.target.result;
                         const filenameLower = file.name.toLowerCase();
@@ -4374,7 +4376,7 @@ if (frontDimsLabel) frontDimsLabel.textContent = `${newW} × ${newH}`;
                         if (filenameLower.endsWith('.csv')) {
                             try {
                                 const dataArr = new Uint8Array(arrayBuffer);
-                                const workbook = XLSX.read(dataArr, { type: 'array', cellDates: true, cellNF: true, cellText: true });
+                                const workbook = XLSX.read(dataArr, { type: 'array', cellDates: true });
                                 if (workbook && workbook.SheetNames && workbook.SheetNames.length > 0) {
                                     const sheetName = workbook.SheetNames[0];
                                     parsedData = XLSX.utils.sheet_to_json(workbook.Sheets[sheetName], { raw: false, defval: '' });
@@ -4409,7 +4411,7 @@ if (frontDimsLabel) frontDimsLabel.textContent = `${newW} × ${newH}`;
                             }
                         } else {
                             const dataArr = new Uint8Array(arrayBuffer);
-                            const workbook = XLSX.read(dataArr, { type: 'array', cellDates: true, cellNF: true, cellText: true });
+                            const workbook = XLSX.read(dataArr, { type: 'array', cellDates: true });
                             if (!workbook || !workbook.SheetNames || workbook.SheetNames.length === 0) {
                                 throw new Error("No worksheets found in file.");
                             }
@@ -4422,13 +4424,20 @@ if (frontDimsLabel) frontDimsLabel.textContent = `${newW} × ${newH}`;
                             const rawHeaders = Object.keys(parsedData[0] || {});
                             const validHeaders = rawHeaders.filter(k => k && typeof k === 'string' && !k.startsWith('__EMPTY') && !k.toLowerCase().includes('empty-field') && k.trim() !== '');
                             
-                            parsedData = parsedData.map(row => {
+                            const cleaned = [];
+                            for (let i = 0; i < parsedData.length; i++) {
+                                const row = parsedData[i];
+                                let hasValue = false;
                                 const cleanRow = {};
-                                validHeaders.forEach(h => {
-                                    cleanRow[h] = formatCellValue(row[h]);
-                                });
-                                return cleanRow;
-                            }).filter(row => Object.values(row).some(v => v !== ''));
+                                for (let j = 0; j < validHeaders.length; j++) {
+                                    const h = validHeaders[j];
+                                    const formatted = formatCellValue(row[h]);
+                                    if (formatted !== '') hasValue = true;
+                                    cleanRow[h] = formatted;
+                                }
+                                if (hasValue) cleaned.push(cleanRow);
+                            }
+                            parsedData = cleaned;
                         }
 
                         data = parsedData;
@@ -6415,7 +6424,8 @@ if (generatePdfBtn) {
             searchQuery: '',
             viewMode: 'grid',
 
-            analyze() {
+            analyze(options = {}) {
+                const { includeSuggestions = true } = options;
                 const dataset = (typeof data !== 'undefined' ? data : window.data) || [];
                 const headerList = (typeof headers !== 'undefined' ? headers : window.headers) || [];
                 if (!dataset || dataset.length === 0) return null;
@@ -6442,9 +6452,15 @@ if (generatePdfBtn) {
 
                 // Compute unique files available in photoFiles map
                 const availableFilesMap = new Map();
+                const cleanAvailableFiles = [];
                 if (photosMap && photosMap.size > 0) {
                     for (const [_, file] of photosMap.entries()) {
-                        availableFilesMap.set(file.name, file);
+                        if (!availableFilesMap.has(file.name)) {
+                            availableFilesMap.set(file.name, file);
+                            if (includeSuggestions) {
+                                cleanAvailableFiles.push([file.name.toLowerCase().replace(/[^a-z0-9]/g, ''), file]);
+                            }
+                        }
                     }
                 }
 
@@ -6487,12 +6503,12 @@ if (generatePdfBtn) {
 
                         if (matchedFile) {
                             matchType = 'exact';
-                        } else if (photoKey) {
-                            // Fuzzy candidate search
+                        } else if (includeSuggestions && photoKey) {
+                            // Fuzzy candidate search (only computed when Audit modal needs suggestions)
                             const cleanKey = photoKey.toLowerCase().replace(/[^a-z0-9]/g, '');
                             if (cleanKey && cleanKey.length >= 2) {
-                                for (const [fName, file] of availableFilesMap.entries()) {
-                                    const cleanFileName = fName.toLowerCase().replace(/[^a-z0-9]/g, '');
+                                for (let c = 0; c < cleanAvailableFiles.length; c++) {
+                                    const [cleanFileName, file] = cleanAvailableFiles[c];
                                     if (cleanFileName.includes(cleanKey) || cleanKey.includes(cleanFileName)) {
                                         suggestedFile = file;
                                         break;
@@ -6568,7 +6584,7 @@ if (generatePdfBtn) {
                 return;
             }
 
-            const analysis = PhotoAuditEngine.analyze();
+            const analysis = PhotoAuditEngine.analyze({ includeSuggestions: false });
             if (!analysis) return;
 
             if (openPhotoAuditBtn) openPhotoAuditBtn.classList.remove('hidden');
