@@ -1491,6 +1491,13 @@
 
                     <div id="pdf-export-options" class="p-2.5 bg-field/60 border border-line rounded space-y-2">
                         <span class="block text-[10px] font-semibold text-ink-dim uppercase tracking-wider">A4 Layout Settings</span>
+                        <div>
+                            <label for="a4-layout-select" class="block text-[10px] text-ink-dim mb-1">Sheet Template</label>
+                            <select id="a4-layout-select" class="w-full text-xs bg-field border border-line rounded px-2 py-1.5 text-white">
+                                <option value="standard">Standard A4 (54 × 85.6 mm, 4.5 mm gap)</option>
+                                <option value="bangalore_proof">Die-Cut Proof A4 (57 × 89 mm + Punch Marks)</option>
+                            </select>
+                        </div>
                         <label class="flex items-center gap-2 cursor-pointer text-xs text-ink-dim select-none">
                             <input type="checkbox" id="front-only-checkbox">
                             <span>Front only (10 cards / page)</span>
@@ -4702,16 +4709,46 @@ if (generatePdfBtn) {
                     const pdf = new jsPDF({ orientation: 'l', unit: 'mm', format: 'a4' });
                     const isHorizontal = orientation === 'horizontal';
 
-                    // Output PDF card dimensions in MM (Always Vertical: 54mm wide x 85.6mm high)
-                    const cardWidthMM = 54.0;
-                    const cardHeightMM = 85.6;
+                    const a4Layout = document.getElementById('a4-layout-select')?.value || 'standard';
+                    const isDieCutProof = a4Layout === 'bangalore_proof';
+
+                    // Output PDF card dimensions in MM (Standard: 54x85.6mm, Die-Cut Proof: 57x89mm with bleed)
+                    const cardWidthMM = isDieCutProof ? 57.0 : 54.0;
+                    const cardHeightMM = isDieCutProof ? 89.0 : 85.6;
                     const frontOnly = document.getElementById('front-only-checkbox').checked;
                     const cardsPerRow = 5;
                     const pageWidth = 297, pageHeight = 210;
-                    const totalCardsWidth = cardsPerRow * cardWidthMM; // 270mm
-                    const cardSpacing = (pageWidth - totalCardsWidth) / (cardsPerRow + 1); // ~4.5mm
-                    const frontRowY = 20;
-                    const backRowY = 115.6; // Top margin: 20mm, Middle gap: 10mm, Bottom margin: 8.8mm
+                    const totalCardsWidth = cardsPerRow * cardWidthMM; // 270mm (standard) or 285mm (proof)
+                    const cardSpacing = isDieCutProof ? 0 : (pageWidth - totalCardsWidth) / (cardsPerRow + 1); // ~4.5mm
+                    const leftMarginMM = isDieCutProof ? 6.0 : cardSpacing;
+                    const frontRowY = isDieCutProof ? 10.0 : 20;
+                    const backRowY = isDieCutProof ? 111.0 : 115.6;
+
+                    const drawDieCutProofOverlay = (targetPdf) => {
+                        targetPdf.setDrawColor(0, 0, 0);
+                        // 10 slot outlines (57 x 89 mm)
+                        targetPdf.setLineWidth(0.0762);
+                        for (let col = 0; col < cardsPerRow; col++) {
+                            const sx = leftMarginMM + col * cardWidthMM;
+                            targetPdf.rect(sx, frontRowY, cardWidthMM, cardHeightMM, 'S');
+                            targetPdf.rect(sx, backRowY, cardWidthMM, cardHeightMM, 'S');
+                        }
+                        // Center horizontal fold/cut guide at y = 105 mm
+                        targetPdf.setLineWidth(0.0881);
+                        targetPdf.line(leftMarginMM, 105.0, leftMarginMM + totalCardsWidth, 105.0);
+                        // 20 punch-die registration targets (⊕)
+                        const markYs = [6.75, 102.25, 107.75, 203.25];
+                        for (let col = 0; col < cardsPerRow; col++) {
+                            const cx = leftMarginMM + col * cardWidthMM + (cardWidthMM / 2);
+                            for (const cy of markYs) {
+                                targetPdf.setLineWidth(0.3527);
+                                targetPdf.circle(cx, cy, 2.0, 'S');
+                                targetPdf.setLineWidth(0.2646);
+                                targetPdf.line(cx - 2.5, cy, cx + 2.5, cy);
+                                targetPdf.line(cx, cy - 2.5, cx, cy + 2.5);
+                            }
+                        }
+                    };
 
                     // High-Resolution 300+ DPI Print Scaling Factor (~508 DPI for 54mm card)
                     const PDF_SCALE = 2.0;
@@ -4773,6 +4810,7 @@ if (generatePdfBtn) {
                     const totalBatches = Math.ceil(totalPages / MAX_PAGES_PER_PDF);
 
                     let filenameBase = frontOnly ? 'ID_Cards_FrontOnly' : 'ID_Cards_DoubleSided';
+                    if (isDieCutProof) filenameBase += '_DieCutProof';
                     let instPrefix = '';
                     if (window.currentInstituteInfo) {
                         const code = String(window.currentInstituteInfo.code || '').trim().replace(/[^a-zA-Z0-9_-]/g, '_');
@@ -4812,7 +4850,9 @@ if (generatePdfBtn) {
 
                             // ROW 1 (Fronts)
                             const row1Size = Math.min(cardsPerRow, exportData.length - i);
-                            const row1StartX = cardSpacing + (cardsPerRow - row1Size) * (cardWidthMM + cardSpacing);
+                            const row1StartX = isDieCutProof
+                                ? leftMarginMM
+                                : cardSpacing + (cardsPerRow - row1Size) * (cardWidthMM + cardSpacing);
                             for (let j = 0; j < row1Size; j++) {
                                 const cardData = exportData[i + j];
                                 const cardX = row1StartX + j * (cardWidthMM + cardSpacing);
@@ -4840,7 +4880,9 @@ if (generatePdfBtn) {
                                 // ROW 2 (Next 5 Fronts)
                                 const row2Start = i + cardsPerRow;
                                 const row2Size = Math.min(cardsPerRow, Math.max(0, exportData.length - row2Start));
-                                const row2StartX = cardSpacing + (cardsPerRow - row2Size) * (cardWidthMM + cardSpacing);
+                                const row2StartX = isDieCutProof
+                                    ? leftMarginMM
+                                    : cardSpacing + (cardsPerRow - row2Size) * (cardWidthMM + cardSpacing);
                                 for (let j = 0; j < row2Size; j++) {
                                     const cardData = exportData[row2Start + j];
                                     const cardX = row2StartX + j * (cardWidthMM + cardSpacing);
@@ -4848,6 +4890,10 @@ if (generatePdfBtn) {
                                     await drawVerticalCard('front', cardData);
                                     pdf.addImage(outCanvas.toDataURL('image/jpeg', 0.95), 'JPEG', cardX, backRowY, cardWidthMM, cardHeightMM, undefined, 'FAST');
                                 }
+                            }
+
+                            if (isDieCutProof) {
+                                drawDieCutProofOverlay(pdf);
                             }
                         }
 
